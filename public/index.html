@@ -109,7 +109,7 @@
             font-weight: bold;
         }
         
-        /* 管理員提示區塊與刷新控制 */
+        /* 管理員提示區塊與匯出控制 */
         .admin-banner {
             background: #fffaf0;
             border: 1px solid #feebc8;
@@ -122,65 +122,6 @@
             display: flex;
             align-items: center;
             gap: 8px;
-        }
-        .admin-refresh-box {
-            background: #ebf8ff;
-            border: 1.5px solid #bee3f8;
-            border-radius: 8px;
-            padding: 12px 14px;
-            margin-bottom: 16px;
-        }
-        .refresh-status-line {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 6px;
-            font-size: 13.5px;
-            color: #2b6cb0;
-            margin-bottom: 10px;
-        }
-        .refresh-label {
-            font-weight: 700;
-            color: #2c5282;
-        }
-        .refresh-time-text {
-            color: #4a5568;
-        }
-        .refresh-time-text strong {
-            color: #2b6cb0;
-        }
-        .refresh-action-line {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-        .refresh-btn {
-            background: #3182ce;
-            color: white;
-            border: none;
-            padding: 7px 14px;
-            border-radius: 6px;
-            font-size: 13px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background 0.2s, transform 0.1s;
-        }
-        .refresh-btn:hover:not(:disabled) {
-            background: #2b6cb0;
-        }
-        .refresh-btn:active:not(:disabled) {
-            transform: translateY(1px);
-        }
-        .refresh-btn:disabled {
-            opacity: 0.6;
-            cursor: not-allowed;
-        }
-        .refresh-result-hint {
-            font-size: 13px;
-            color: #2b6cb0;
-            font-weight: 500;
         }
         .admin-export-box {
             background: #f0fff4;
@@ -206,6 +147,17 @@
         .export-count-text {
             color: #4a5568;
             font-size: 13px;
+        }
+        .export-action-line {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .export-result-hint {
+            font-size: 13px;
+            color: #2b6cb0;
+            font-weight: 500;
         }
         .export-btn {
             background: #38a169;
@@ -914,33 +866,21 @@
             <span id="admin-badge-indicator" class="admin-badge hidden">👑 管理員</span>
         </div>
 
-        <!-- 管理員模式面板（提示橫幅與資料刷新控制區塊） -->
+        <!-- 管理員模式面板（提示橫幅與匯出控制區塊） -->
         <div id="admin-panel" class="hidden">
             <div class="admin-banner">
                 <span>👑 <strong>管理員模式已啟用</strong>：您可在此空間檢視帳目列表並直接進行刪除操作。</span>
-            </div>
-            <div class="admin-refresh-box">
-                <div class="refresh-status-line">
-                    <span class="refresh-label">🔄 資料刷新機制 (30天保留防呆)：</span>
-                    <span class="refresh-time-text">上一次刷新時間：<strong id="last-refresh-time-text">載入中...</strong></span>
-                </div>
-                <div class="refresh-action-line">
-                    <button id="btn-manual-refresh" class="refresh-btn" onclick="triggerManualRefresh()">
-                        ⚡ 立即手動刷新資料
-                    </button>
-                    <span id="refresh-result-hint" class="refresh-result-hint"></span>
-                </div>
             </div>
             <div class="admin-export-box">
                 <div class="export-status-line">
                     <span class="export-label">📥 匯出帳目資料 (包含已結清與未結清)：</span>
                     <span id="export-count-text" class="export-count-text">載入中...</span>
                 </div>
-                <div class="refresh-action-line">
+                <div class="export-action-line">
                     <button id="btn-admin-export" class="export-btn" onclick="exportAdminAccounts()">
                         📥 匯出全部帳目 (CSV)
                     </button>
-                    <span id="export-result-hint" class="refresh-result-hint"></span>
+                    <span id="export-result-hint" class="export-result-hint"></span>
                 </div>
             </div>
         </div>
@@ -1195,8 +1135,6 @@
         document.getElementById('app-section').classList.add('hidden');
         document.getElementById('login-section').classList.remove('hidden');
         document.getElementById('room-password').value = '';
-        const hint = document.getElementById('refresh-result-hint');
-        if (hint) hint.innerText = '';
         const exportHint = document.getElementById('export-result-hint');
         if (exportHint) exportHint.innerText = '';
     }
@@ -1222,7 +1160,6 @@
             hideSettled = false;
             if (hideCheckbox) hideCheckbox.checked = false;
             selectedAccountIds.clear();
-            fetchRefreshStatus();
         } else {
             adminBadge.classList.add('hidden');
             adminPanel.classList.add('hidden');
@@ -1233,64 +1170,6 @@
         updateBatchSettleBar();
         updateFormMemberSelectors();
         loadAccounts();
-    }
-
-    async function fetchRefreshStatus() {
-        const timeDisplay = document.getElementById('last-refresh-time-text');
-        if (!timeDisplay) return;
-        try {
-            const res = await fetch('/api/admin/refresh-status?adminPassword=iamadmin');
-            const data = await res.json();
-            if (data.success && data.lastRefreshTime) {
-                timeDisplay.innerText = data.lastRefreshTime;
-            } else {
-                timeDisplay.innerText = '尚未記錄';
-            }
-        } catch (err) {
-            console.error('取得刷新時間失敗', err);
-            timeDisplay.innerText = '讀取失敗';
-        }
-    }
-
-    async function triggerManualRefresh() {
-        const btn = document.getElementById('btn-manual-refresh');
-        const hint = document.getElementById('refresh-result-hint');
-        const timeDisplay = document.getElementById('last-refresh-time-text');
-
-        if (!btn || btn.disabled) return;
-        btn.disabled = true;
-        const originalText = btn.innerHTML;
-        btn.innerHTML = '🔄 刷新中...';
-        hint.style.color = '#2b6cb0';
-        hint.innerText = '正在檢查並刷新 10 天內即將過期的資料...';
-
-        try {
-            const res = await fetch('/api/admin/refresh', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ adminPassword: 'iamadmin' })
-            });
-            const data = await res.json();
-
-            if (data.success) {
-                if (data.lastRefreshTime) {
-                    timeDisplay.innerText = data.lastRefreshTime;
-                }
-                hint.style.color = '#2f855a';
-                hint.innerText = data.message || `刷新成功！共重建取代 ${data.refreshedCount} 筆資料。`;
-                await loadAccounts();
-            } else {
-                hint.style.color = '#e53e3e';
-                hint.innerText = data.message || '刷新執行失敗';
-            }
-        } catch (err) {
-            console.error('觸發手動刷新出錯', err);
-            hint.style.color = '#e53e3e';
-            hint.innerText = '網路異常或伺服器連線失敗，請稍後再試！';
-        } finally {
-            btn.disabled = false;
-            btn.innerHTML = originalText;
-        }
     }
 
     function updateAdminExportSummary() {
