@@ -182,6 +182,52 @@
             color: #2b6cb0;
             font-weight: 500;
         }
+        .admin-export-box {
+            background: #f0fff4;
+            border: 1.5px solid #c6f6d5;
+            border-radius: 8px;
+            padding: 12px 14px;
+            margin-bottom: 16px;
+        }
+        .export-status-line {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+            font-size: 13.5px;
+            color: #276749;
+            margin-bottom: 10px;
+        }
+        .export-label {
+            font-weight: 700;
+            color: #22543d;
+        }
+        .export-count-text {
+            color: #4a5568;
+            font-size: 13px;
+        }
+        .export-btn {
+            background: #38a169;
+            color: white;
+            border: none;
+            padding: 7px 14px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+        }
+        .export-btn:hover:not(:disabled) {
+            background: #2f855a;
+        }
+        .export-btn:active:not(:disabled) {
+            transform: translateY(1px);
+        }
+        .export-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
 
         /* 句子式記帳表單區塊 */
         .sentence-card {
@@ -885,6 +931,18 @@
                     <span id="refresh-result-hint" class="refresh-result-hint"></span>
                 </div>
             </div>
+            <div class="admin-export-box">
+                <div class="export-status-line">
+                    <span class="export-label">📥 匯出帳目資料 (包含已結清與未結清)：</span>
+                    <span id="export-count-text" class="export-count-text">載入中...</span>
+                </div>
+                <div class="refresh-action-line">
+                    <button id="btn-admin-export" class="export-btn" onclick="exportAdminAccounts()">
+                        📥 匯出全部帳目 (CSV)
+                    </button>
+                    <span id="export-result-hint" class="refresh-result-hint"></span>
+                </div>
+            </div>
         </div>
         
         <!-- 句子式記帳表單（項目換行自首字起顯示） -->
@@ -1139,6 +1197,8 @@
         document.getElementById('room-password').value = '';
         const hint = document.getElementById('refresh-result-hint');
         if (hint) hint.innerText = '';
+        const exportHint = document.getElementById('export-result-hint');
+        if (exportHint) exportHint.innerText = '';
     }
 
     function showApp() {
@@ -1233,6 +1293,76 @@
         }
     }
 
+    function updateAdminExportSummary() {
+        const countEl = document.getElementById('export-count-text');
+        if (!countEl || !isAdmin) return;
+        const total = rawAccountsData.length;
+        const settledCount = rawAccountsData.filter(item => item.settled).length;
+        const unsettledCount = total - settledCount;
+        countEl.innerText = `目前共 ${total} 筆（未結清 ${unsettledCount} 筆 / 已結清 ${settledCount} 筆）`;
+    }
+
+    async function exportAdminAccounts() {
+        if (!isAdmin) return;
+        const btn = document.getElementById('btn-admin-export');
+        const hint = document.getElementById('export-result-hint');
+        if (!btn || btn.disabled) return;
+
+        btn.disabled = true;
+        const originalText = btn.innerHTML;
+        btn.innerHTML = '📥 匯出中...';
+        if (hint) {
+            hint.style.color = '#2b6cb0';
+            hint.innerText = '正在產生匯出檔案...';
+        }
+
+        try {
+            const res = await fetch(`/api/admin/export?roomId=${encodeURIComponent(currentRoomId)}`, {
+                method: 'GET',
+                headers: { 'x-admin-password': 'iamadmin' }
+            });
+
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.message || '匯出帳目失敗');
+            }
+
+            const blob = await res.blob();
+            const disposition = res.headers.get('Content-Disposition') || '';
+            let filename = `accounts-${currentRoomId}.csv`;
+            const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+            const asciiMatch = disposition.match(/filename="([^"]+)"/i);
+            if (utf8Match && utf8Match[1]) {
+                filename = decodeURIComponent(utf8Match[1]);
+            } else if (asciiMatch && asciiMatch[1]) {
+                filename = asciiMatch[1];
+            }
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            if (hint) {
+                hint.style.color = '#2f855a';
+                hint.innerText = `已成功匯出全部 ${rawAccountsData.length} 筆帳目！`;
+            }
+        } catch (err) {
+            console.error('匯出帳目出錯', err);
+            if (hint) {
+                hint.style.color = '#e53e3e';
+                hint.innerText = err.message || '匯出失敗，請稍後再試！';
+            }
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalText;
+        }
+    }
+
     async function loadAccounts() {
         try {
             const res = await fetch(`/api/accounts?roomId=${encodeURIComponent(currentRoomId)}`);
@@ -1241,6 +1371,7 @@
                 rawAccountsData = [];
             }
 
+            updateAdminExportSummary();
             renderMemberTabs();
             renderFilteredAccounts();
 

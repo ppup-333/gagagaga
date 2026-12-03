@@ -307,32 +307,62 @@ app.post('/api/logout', (req, res) => {
     res.json({ success: true, message: '已成功登出' });
 });
 
+// 取得指定空間的所有帳目（依 id 降冪排序，包含已結清與未結清）
+async function getAccountsByRoom(roomId) {
+    if (!pool) {
+        return memoryAccounts
+            .filter(item => item.roomId === roomId)
+            .sort((a, b) => Number(b.id) - Number(a.id));
+    }
+
+    const result = await pool.query(
+        'SELECT * FROM accounts WHERE room_id = $1 ORDER BY id DESC',
+        [roomId]
+    );
+    return result.rows.map(row => ({
+        id: row.id.toString(),
+        roomId: row.room_id,
+        user: row.user_name,
+        fromUser: row.from_user || row.user_name,
+        toUser: row.to_user || '',
+        amount: Number(row.amount),
+        note: row.note,
+        settled: Boolean(row.settled),
+        time: row.time
+    }));
+}
+
+// 跳脫 CSV 儲存格特殊字元（遵循 RFC 4180）
+function escapeCsvCell(value) {
+    if (value === null || value === undefined) return '';
+    const str = String(value);
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+// 將帳目列表轉換為含 UTF-8 BOM 的 CSV 字串
+function formatAccountsCsv(accounts) {
+    const headers = ['欠款人', '被欠款人', '金額', '備註', '是否結清', '記錄者', '記錄時間'];
+    const rows = accounts.map(item => [
+        item.fromUser || item.user || '',
+        item.toUser || '',
+        Number(item.amount) || 0,
+        item.note || '',
+        item.settled ? '已結清' : '未結清',
+        item.user || '',
+        item.time || ''
+    ]);
+    const lines = [headers, ...rows].map(row => row.map(escapeCsvCell).join(','));
+    return `\uFEFF${lines.join('\r\n')}`;
+}
+
 // 4. 取得指定空間的帳目 API
 app.get('/api/accounts', async (req, res) => {
     const roomId = req.query.roomId || 'gaga';
-    if (!pool) {
-        const filtered = memoryAccounts
-            .filter(item => item.roomId === roomId)
-            .sort((a, b) => Number(b.id) - Number(a.id));
-        return res.json(filtered);
-    }
-
     try {
-        const result = await pool.query(
-            'SELECT * FROM accounts WHERE room_id = $1 ORDER BY id DESC',
-            [roomId]
-        );
-        const accounts = result.rows.map(row => ({
-            id: row.id.toString(),
-            roomId: row.room_id,
-            user: row.user_name,
-            fromUser: row.from_user || row.user_name,
-            toUser: row.to_user || '',
-            amount: Number(row.amount),
-            note: row.note,
-            settled: row.settled,
-            time: row.time
-        }));
+        const accounts = await getAccountsByRoom(roomId);
         res.json(accounts);
     } catch (err) {
         console.error(err);
@@ -597,6 +627,38 @@ app.post('/api/admin/refresh', async (req, res) => {
     } catch (err) {
         console.error('手動觸發資料刷新失敗：', err);
         res.status(500).json({ success: false, message: '手動觸發資料刷新失敗' });
+    }
+});
+
+// 10. 管理員匯出所有已結清及未結清帳目 API（CSV 格式）
+app.get('/api/admin/export', async (req, res) => {
+    const adminPassword = req.query.adminPassword || req.headers['x-admin-password'];
+    if (adminPassword !== 'iamadmin') {
+        return res.status(403).json({ success: false, message: '權限不足：只有管理員才能匯出帳目資料！' });
+    }
+
+    const roomId = req.query.roomId || 'gaga';
+    const room = ROOMS.find(r => r.id === roomId);
+    if (!room) {
+        return res.status(400).json({ success: false, message: '找不到指定的記帳空間！' });
+    }
+
+    try {
+        const accounts = await getAccountsByRoom(roomId);
+        const csvContent = formatAccountsCsv(accounts);
+        const dateStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+        const asciiFilename = `accounts-${roomId}-${dateStr}.csv`;
+        const utf8Filename = `${room.name}_帳目匯出_${dateStr}.csv`;
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader(
+            'Content-Disposition',
+            `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(utf8Filename)}`
+        );
+        res.send(csvContent);
+    } catch (err) {
+        console.error('匯出帳目失敗：', err);
+        res.status(500).json({ success: false, message: '匯出帳目失敗，請稍後再試' });
     }
 });
 
